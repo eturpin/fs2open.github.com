@@ -19,6 +19,8 @@
 // This code was adapted from the original NanoVG OpenGL renderer to work with the FreeSpace Open graphics API
 
 #include "NanoVGRenderer.h"
+
+#include "cmdline/cmdline.h"
 #include "tracing/tracing.h"
 
 
@@ -739,6 +741,27 @@ void NanoVGRenderer::drawConvexFill(const DrawCall& call) {
 void NanoVGRenderer::drawStroke(const DrawCall& call) {
 	GR_DEBUG_SCOPE("Draw stroke");
 	TRACE_SCOPE(tracing::NanoVGDrawStroke);
+
+	if (Cmdline_simple_strokes) {
+		// One pass, no stencil: where a translucent stroke overlaps itself (sharp corners) the overlap is blended twice.
+		// In exchange this needs a third of the draw calls and no stencil / color mask state changes, which matters on
+		// GPUs and drivers where every GL call is expensive.
+		auto simple_mat = _trianglesMaterial;
+		materialSetTexture(simple_mat, call.image);
+		gr_bind_uniform_buffer(uniform_block_type::NanoVGData, _uniformBuffer.getAlignerElementOffset(call.uniformIndex),
+		                       sizeof(nanovg_draw_data), _uniformBuffer.bufferHandle());
+
+		auto pathOffset = call.pathOffset;
+		for (size_t i = 0; i < call.pathCount; ++i) {
+			gr_render_nanovg(&simple_mat,
+			                 PRIM_TYPE_TRISTRIP,
+			                 &_vertexLayout,
+			                 _paths[pathOffset + i].strokeOffset,
+			                 _paths[pathOffset + i].strokeCount,
+			                 _vertexBuffer);
+		}
+		return;
+	}
 
 	auto mat = _strokeFillMaterial;
 	materialSetTexture(mat, call.image);

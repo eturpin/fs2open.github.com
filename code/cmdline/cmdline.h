@@ -72,6 +72,7 @@ extern int Cmdline_msaa_enabled;
 
 // Game Speed related
 extern int Cmdline_NoFPSCap;
+extern bool Cmdline_simple_strokes;
 extern bool Cmdline_no_vsync;
 
 // HUD related

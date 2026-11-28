@@ -36,6 +36,7 @@ bool fxaa_unavailable = false;
 bool zbuffer_saved    = false;
 
 const int MAX_MIP_BLUR_LEVELS = 4;
+const int BLOOM_BLUR_ITERATIONS = 1;
 
 static int Post_initialized = 0;
 
@@ -104,6 +105,15 @@ void opengl_post_pass_tonemap()
 
 void opengl_post_pass_bloom()
 {
+	// The bright pass and blur only feed the composite step, which adds bloom_intensity times their result.
+	if (gr_bloom_intensity() <= 0) {
+		// The tone mapping pass that follows renders through the post-processing framebuffer, which the bloom passes
+		// bind (and leave with a full-size viewport). Keep that contract when they are skipped.
+		GL_state.BindFrameBuffer(Bloom_framebuffer);
+		glViewport(0, 0, gr_screen.max_w, gr_screen.max_h);
+		return;
+	}
+
 	GR_DEBUG_SCOPE("Bloom");
 	TRACE_SCOPE(tracing::Bloom);
 
@@ -144,7 +154,9 @@ void opengl_post_pass_bloom()
 
 	glGenerateMipmap(GL_TEXTURE_2D);
 
-	for ( int iteration = 0; iteration < 2; iteration++) {
+	// blur-f.sdr applies the Gaussian twice per pass (as a single, wider kernel), so one vertical and one horizontal
+	// pass already give the blur of the original two iterations.
+	for (int iteration = 0; iteration < BLOOM_BLUR_ITERATIONS; iteration++) {
 		for (int pass = 0; pass < 2; pass++) {
 			GR_DEBUG_SCOPE("Bloom iteration step");
 			TRACE_SCOPE(tracing::BloomIterationStep);
@@ -887,7 +899,10 @@ void opengl_setup_bloom_textures()
 
 		glGenerateMipmap(GL_TEXTURE_2D);
 
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+		// The bloom shaders only ever sample whole mip levels (textureLod with an integer level), so the mip
+		// filter never has anything to blend. Choosing the nearest mip makes that explicit: the result is identical,
+		// but the hardware does a bilinear lookup in one level instead of a trilinear one (two on some GPUs).
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);

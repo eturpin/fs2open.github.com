@@ -28,30 +28,47 @@ uniform genericData {
 const float TapSize = 1.0;
 
 // Gaussian Blur
-// 2 passes required
+// 2 passes required (vertical, horizontal)
+//
+// The blur is the 11-tap Gaussian (weights 0.0402 0.0623 0.0877 0.1120 0.1297 0.1362 0.1297 0.1120 0.0877 0.0623
+// 0.0402) applied twice. Separable filters along one axis commute and convolution is associative, so applying the
+// 11-tap kernel twice is the same as applying its convolution with itself once: a 21-tap kernel with weights
+// c[n] = sum_k g[k] * g[n - k]. That halves the number of passes.
+//
+// The texture is sampled with bilinear filtering, so one fetch placed between two texels returns their weighted sum:
+// a fetch at offset (a*wa + b*wb) / (wa + wb) texels, scaled by (wa + wb), equals wa * T[a] + wb * T[b]. Pairing the
+// taps (1,2) (3,4) (5,6) (7,8) (9,10) turns the 21 taps into 11 fetches (center + 5 per side).
+const float W0 = 0.10365986;
+const float W1 = 0.19105077;
+const float O1 = 1.47676620;
+const float W2 = 0.14079948;
+const float O2 = 3.44525576;
+const float W3 = 0.07883027;
+const float O3 = 5.40687886;
+const float W4 = 0.03086459;
+const float O4 = 7.35420428;
+const float W5 = 0.00662496;
+const float O5 = 9.24393204;
+
 void main()
 {
-	// Echelon9 - Due to Apple not implementing array constructors in OS X's
-	// GLSL implementation we need to setup the arrays this way as a workaround
-	float BlurWeights[6];
-	BlurWeights[5] = 0.0402;
-	BlurWeights[4] = 0.0623;
-	BlurWeights[3] = 0.0877;
-	BlurWeights[2] = 0.1120;
-	BlurWeights[1] = 0.1297;
-	BlurWeights[0] = 0.1362;
-	vec4 sum = textureLod(tex, fragTexCoord.xy, float(level)) * BlurWeights[0];
+	vec2 uv = fragTexCoord.xy;
 #ifdef PASS_0
-	for (int i = 1; i < 6; i++) {
-		sum += textureLod(tex, vec2(clamp(fragTexCoord.x - float(i) * (texSize) * TapSize, 0.0, 1.0), fragTexCoord.y), float(level)) * BlurWeights[i];
-		sum += textureLod(tex, vec2(clamp(fragTexCoord.x + float(i) * (texSize) * TapSize, 0.0, 1.0), fragTexCoord.y), float(level)) * BlurWeights[i];
-	}
+	vec2 step = vec2(texSize * TapSize, 0.0);
 #endif
 #ifdef PASS_1
-	for (int i = 1; i < 6; i++) {
-		sum += textureLod(tex, vec2(fragTexCoord.x, clamp(fragTexCoord.y - float(i) * (texSize) * TapSize, 0.0, 1.0)), float(level)) * BlurWeights[i];
-		sum += textureLod(tex, vec2(fragTexCoord.x, clamp(fragTexCoord.y + float(i) * (texSize) * TapSize, 0.0, 1.0)), float(level)) * BlurWeights[i];
-	}
+	vec2 step = vec2(0.0, texSize * TapSize);
 #endif
+	vec4 sum = textureLod(tex, uv, float(level)) * W0;
+	sum += textureLod(tex, clamp(uv - O1 * step, 0.0, 1.0), float(level)) * W1;
+	sum += textureLod(tex, clamp(uv + O1 * step, 0.0, 1.0), float(level)) * W1;
+	sum += textureLod(tex, clamp(uv - O2 * step, 0.0, 1.0), float(level)) * W2;
+	sum += textureLod(tex, clamp(uv + O2 * step, 0.0, 1.0), float(level)) * W2;
+	sum += textureLod(tex, clamp(uv - O3 * step, 0.0, 1.0), float(level)) * W3;
+	sum += textureLod(tex, clamp(uv + O3 * step, 0.0, 1.0), float(level)) * W3;
+	sum += textureLod(tex, clamp(uv - O4 * step, 0.0, 1.0), float(level)) * W4;
+	sum += textureLod(tex, clamp(uv + O4 * step, 0.0, 1.0), float(level)) * W4;
+	sum += textureLod(tex, clamp(uv - O5 * step, 0.0, 1.0), float(level)) * W5;
+	sum += textureLod(tex, clamp(uv + O5 * step, 0.0, 1.0), float(level)) * W5;
 	fragOut0 = sum;
 }

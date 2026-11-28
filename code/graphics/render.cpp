@@ -1232,9 +1232,115 @@ void gr_2d_stop_buffer() {
 }
 
 gr_buffer_handle gr_immediate_buffer_handle;
-static size_t immediate_buffer_offset = 0;
-static size_t immediate_buffer_size = 0;
-static const size_t IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE = 2048;
+
+namespace {
+// The immediate buffer holds the vertex data of small, one-off draws (2D bitmaps, HUD text, ...). Every draw appends
+// to it and the draw is issued right away.
+//
+// Where persistent mapping is available (OpenGL), the buffer is a persistently mapped ring of segments, one per
+// frame in flight: writes are plain memory copies (no driver call that could wait for the GPU) and a segment is only
+// reused after the fence that was inserted when its frame ended has been signaled, so the CPU can never overwrite
+// data the GPU may still read. Everywhere else a regular buffer is orphaned once per frame.
+constexpr size_t IMMEDIATE_SEGMENTS = 3;
+constexpr size_t IMMEDIATE_INITIAL_SEGMENT_SIZE = 256 * 1024;
+
+struct ImmediateRing {
+	uint8_t* mapped = nullptr;
+	size_t segment_size = 0;
+	size_t segment = 0;
+	size_t offset = 0; // within the active segment
+	std::array<gr_sync, IMMEDIATE_SEGMENTS> fences{};
+	// Buffers that were replaced by a bigger one; deleted once the GPU is done with the draws that used them
+	SCP_vector<std::pair<gr_sync, gr_buffer_handle>> retired;
+};
+ImmediateRing Immediate_ring;
+
+// Plain (non persistent) fallback state
+size_t Immediate_fallback_offset = 0;
+size_t Immediate_fallback_size = 0;
+const size_t IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE = 2048;
+
+bool immediate_use_ring()
+{
+	return gr_screen.mode == GraphicsAPI::OpenGL && gr_is_capable(gr_capability::CAPABILITY_PERSISTENT_BUFFER_MAPPING);
+}
+
+void immediate_ring_allocate(size_t segment_size)
+{
+	auto& ring = Immediate_ring;
+
+	if (gr_immediate_buffer_handle.isValid()) {
+		// Draws that were already issued still read the old buffer
+		ring.retired.emplace_back(gr_sync_fence(), gr_immediate_buffer_handle);
+	}
+	for (auto& fence : ring.fences) {
+		if (fence != nullptr) {
+			gr_sync_delete(fence);
+			fence = nullptr;
+		}
+	}
+
+	gr_immediate_buffer_handle = gr_create_buffer(BufferType::Vertex, BufferUsageHint::PersistentMapping);
+	gr_update_buffer_data(gr_immediate_buffer_handle, segment_size * IMMEDIATE_SEGMENTS, nullptr);
+	ring.mapped = static_cast<uint8_t*>(gr_map_buffer(gr_immediate_buffer_handle));
+	ring.segment_size = segment_size;
+	ring.segment = 0;
+	ring.offset = 0;
+}
+
+void immediate_ring_collect_retired()
+{
+	auto& retired = Immediate_ring.retired;
+	while (!retired.empty() && gr_sync_wait(retired.front().first, 0)) {
+		gr_sync_delete(retired.front().first);
+		gr_delete_buffer(retired.front().second);
+		retired.erase(retired.begin());
+	}
+}
+
+size_t immediate_ring_add(size_t size, void* data)
+{
+	auto& ring = Immediate_ring;
+
+	if (ring.mapped == nullptr || ring.offset + size > ring.segment_size) {
+		// Does not fit (or first use): continue in a bigger buffer. Earlier data of this frame stays in the old one.
+		size_t new_size = std::max(ring.segment_size ? ring.segment_size * 2 : IMMEDIATE_INITIAL_SEGMENT_SIZE, size);
+		immediate_ring_allocate(new_size);
+	}
+
+	const size_t offset = ring.segment * ring.segment_size + ring.offset;
+	memcpy(ring.mapped + offset, data, size);
+	// The mapping is not coherent: the written range has to be flushed before the draw that reads it
+	gr_flush_mapped_buffer(gr_immediate_buffer_handle, offset, size);
+
+	ring.offset += size;
+	return offset;
+}
+
+void immediate_ring_next_frame()
+{
+	auto& ring = Immediate_ring;
+	if (ring.mapped == nullptr) {
+		return;
+	}
+
+	ring.fences[ring.segment] = gr_sync_fence();
+	ring.segment = (ring.segment + 1) % IMMEDIATE_SEGMENTS;
+	ring.offset = 0;
+
+	// Wait until the GPU is done with the frame that used the segment we are about to write into
+	if (ring.fences[ring.segment] != nullptr) {
+		int tries = 0;
+		while (tries < 10 && !gr_sync_wait(ring.fences[ring.segment], 500000000)) {
+			++tries;
+		}
+		gr_sync_delete(ring.fences[ring.segment]);
+		ring.fences[ring.segment] = nullptr;
+	}
+
+	immediate_ring_collect_retired();
+}
+} // namespace
 
 size_t gr_add_to_immediate_buffer(size_t size, void* data) {
 	if (gr_screen.mode == GraphicsAPI::Stub) {
@@ -1243,31 +1349,40 @@ size_t gr_add_to_immediate_buffer(size_t size, void* data) {
 
 	GR_DEBUG_SCOPE("Add data to immediate buffer");
 
+	Assert(size > 0 && data != NULL);
+
+	if (immediate_use_ring()) {
+		return immediate_ring_add(size, data);
+	}
+
 	if (!gr_immediate_buffer_handle.isValid()) {
 		gr_immediate_buffer_handle = gr_create_buffer(BufferType::Vertex, BufferUsageHint::Dynamic);
 	}
 
-	Assert(size > 0 && data != NULL);
-
-	if ( immediate_buffer_offset + size > immediate_buffer_size ) {
+	if ( Immediate_fallback_offset + size > Immediate_fallback_size ) {
 		// incoming data won't fit the immediate buffer. time to reallocate.
-		immediate_buffer_offset = 0;
-		immediate_buffer_size += MAX(IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE, size);
+		Immediate_fallback_offset = 0;
+		Immediate_fallback_size += MAX(IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE, size);
 
-		gr_update_buffer_data(gr_immediate_buffer_handle, immediate_buffer_size, NULL);
+		gr_update_buffer_data(gr_immediate_buffer_handle, Immediate_fallback_size, NULL);
 	}
 
 	// only update a section of the immediate vertex buffer
-	gr_update_buffer_data_offset(gr_immediate_buffer_handle, immediate_buffer_offset, size, data);
+	gr_update_buffer_data_offset(gr_immediate_buffer_handle, Immediate_fallback_offset, size, data);
 
-	auto old_offset = immediate_buffer_offset;
+	auto old_offset = Immediate_fallback_offset;
 
-	immediate_buffer_offset += size;
+	Immediate_fallback_offset += size;
 
 	return old_offset;
 }
 void gr_reset_immediate_buffer() {
 	if (gr_screen.mode == GraphicsAPI::Stub) {
+		return;
+	}
+
+	if (immediate_use_ring()) {
+		immediate_ring_next_frame();
 		return;
 	}
 
@@ -1277,10 +1392,10 @@ void gr_reset_immediate_buffer() {
 	}
 
 	// orphan the immediate buffer so we can start fresh in a new frame
-	gr_update_buffer_data(gr_immediate_buffer_handle, immediate_buffer_size, NULL);
+	gr_update_buffer_data(gr_immediate_buffer_handle, Immediate_fallback_size, NULL);
 
 	// bring our offset to the beginning of the immediate buffer
-	immediate_buffer_offset = 0;
+	Immediate_fallback_offset = 0;
 }
 
 void gr_render_primitives_immediate(material* material_info,

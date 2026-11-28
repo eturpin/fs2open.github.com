@@ -352,8 +352,9 @@ void VulkanBloom::execute(vk::CommandBuffer cmd)
 	// 2. Generate mipmaps for bloom_tex[0] (fill mips 1-3 from mip 0)
 	PostProcessContext::generateMipmaps(cmd, m_tex[0].image, m_width, m_height, MAX_MIP_BLUR_LEVELS);
 
-	// 3. Blur iterations (2 iterations of vertical + horizontal ping-pong)
-	for (int iteration = 0; iteration < 2; iteration++) {
+	// 3. Blur (one vertical + horizontal ping-pong; blur-f.sdr applies the Gaussian twice per pass as a single wider
+	// kernel, which is the same blur as the two iterations this used to run)
+	for (int iteration = 0; iteration < 1; iteration++) {
 		for (int pass = 0; pass < 2; pass++) {
 			// pass 0 = vertical (tex[0] → tex[1]), pass 1 = horizontal (tex[1] → tex[0])
 			GR_DEBUG_SCOPE("Bloom iteration step");
