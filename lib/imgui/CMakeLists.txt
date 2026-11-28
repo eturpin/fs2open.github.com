@@ -41,9 +41,10 @@ target_link_libraries(imgui PUBLIC compiler)
 if(FSO_BUILD_WITH_OPENGL_ES)
     # IMGUI needs to link against OpenGL ES 3, the NDK already has it
     # For Linux this adds a dependency: libgles2-mesa-dev
-    if(ANDROID OR MAKE_SYSTEM_NAME MATCHES "Linux")
+    if(ANDROID OR CMAKE_SYSTEM_NAME MATCHES "Linux")
     	add_definitions(-DIMGUI_IMPL_OPENGL_ES3)
-    	find_library(GLESv3_LIB GLESv3)
+    	# Mesa and most vendor drivers export the OpenGL ES 3 entry points from libGLESv2 and ship no libGLESv3
+    	find_library(GLESv3_LIB NAMES GLESv3 GLESv2)
     	target_link_libraries(imgui PRIVATE ${GLESv3_LIB})
 	elseif(WIN32)
 		# Windows, optional Angle, without Angle it will compile and run, but it will crash if you use imgui
