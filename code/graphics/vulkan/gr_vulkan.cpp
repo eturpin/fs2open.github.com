@@ -93,6 +93,8 @@ bool vulkan_is_capable(gr_capability capability)
 		return Gr_post_processing_enabled;
 	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
 		return light_deferred_enabled();
+	case gr_capability::CAPABILITY_GBUFFER:
+		return true;
 	case gr_capability::CAPABILITY_SHADOWS:
 		// Depth clamp is a hard requirement, not a nice-to-have: the shadow pass
 		// relies on it so geometry beyond the light frustum's far plane still

@@ -393,6 +393,9 @@ enum class gr_capability {
 	CAPABILITY_DISTORTION,
 	CAPABILITY_POST_PROCESSING,
 	CAPABILITY_DEFERRED_LIGHTING,
+	// The renderer can bind the full set of render targets the deferred G-buffer needs at once. This describes the
+	// hardware; whether deferred lighting is actually used is a user option (see light_deferred_enabled()).
+	CAPABILITY_GBUFFER,
 	CAPABILITY_SHADOWS,
 	CAPABILITY_THICK_OUTLINE,
 	CAPABILITY_BATCHED_SUBMODELS,

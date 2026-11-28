@@ -54,6 +54,11 @@
 // minimum GL / GLES version we can reliably support is 3.2
 static const int MIN_REQUIRED_GL_VERSION = 32;
 
+// number of simultaneous color attachments the deferred G-buffer needs (color, position, normal, specular, emissive + composite)
+// Desktop OpenGL guarantees 8, OpenGL ES only guarantees 4.
+static const int GBUFFER_REQUIRED_TARGETS = 6;
+static bool GL_gbuffer_supported = true;
+
 // minimum GLSL version we can reliably support is 110
 static const int MIN_REQUIRED_GLSL_VERSION = 150;
 
@@ -1450,6 +1455,16 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	mprintf(("  OpenGL Version   : %s\n", glGetString(GL_VERSION)));
 	mprintf(( "  GLSL Version	  : %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION)));
 	mprintf(( "\n" ));
+
+	GLint max_draw_buffers = 0;
+	GLint max_color_attachments = 0;
+	glGetIntegerv(GL_MAX_DRAW_BUFFERS, &max_draw_buffers);
+	glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &max_color_attachments);
+	GL_gbuffer_supported = max_draw_buffers >= GBUFFER_REQUIRED_TARGETS && max_color_attachments >= GBUFFER_REQUIRED_TARGETS;
+	mprintf(("  Max draw buffers / color attachments : %d / %d\n", max_draw_buffers, max_color_attachments));
+	if (!GL_gbuffer_supported) {
+		mprintf(("  Deferred lighting not supported: it needs %d simultaneous render targets\n", GBUFFER_REQUIRED_TARGETS));
+	}
 	mprintf(("Extensions: \n"));
 	mprintf(("  Geo shader support : %s\n", GLAD_GL_ARB_gpu_shader5 ? NOX("YES") : NOX("NO")));
 	mprintf(("  Layered viewport support : %s\n", GLAD_GL_ARB_shader_viewport_layer_array ? NOX("YES") : NOX("NO")));
@@ -1457,16 +1472,6 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	mprintf(("  BPTC texture support : %s\n", GLAD_GL_ARB_texture_compression_bptc ? NOX("YES") : NOX("NO")));
 
 	#ifdef USE_OPENGL_ES
-	GLint maxBuffers;
-	glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxBuffers);
-	mprintf(("  Max draw buffers : %d\n", maxBuffers));
-
-	if (maxBuffers < 6 && (Cmdline_deferred_lighting_cockpit || Cmdline_no_deferred_lighting != 0)) {
-		Warning(LOCATION,
-			"Deferred lightning is enabled in settings but the gpu does not support the minimum of 6 draw buffers. "
-			"This will result in rendering errors.");
-	}
-	
 	mprintf(("  Depth Clamp support : %s\n", GLAD_GL_EXT_depth_clamp ? NOX("YES") : NOX("NO")));
 	mprintf(("  HW Cull distance support : %s\n", GLAD_GL_EXT_clip_cull_distance ? NOX("YES") : NOX("NO")));
 	mprintf(("  Precompiled shaders support : %s\n", GLAD_GL_OES_get_program_binary ? NOX("YES") : NOX("NO")));
@@ -1616,6 +1621,8 @@ bool gr_opengl_is_capable(gr_capability capability)
 		return Gr_post_processing_enabled  && !Cmdline_no_fbo;
 	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
 		return !Cmdline_no_fbo && light_deferred_enabled();
+	case gr_capability::CAPABILITY_GBUFFER:
+		return GL_gbuffer_supported;
 	case gr_capability::CAPABILITY_SHADOWS:
 			return !Cmdline_no_geo_sdr_effects || (GLAD_GL_ARB_vertex_attrib_binding && GLAD_GL_ARB_shader_viewport_layer_array && GLAD_GL_ARB_gpu_shader5);
 	case gr_capability::CAPABILITY_THICK_OUTLINE:
@@ -1633,7 +1640,8 @@ bool gr_opengl_is_capable(gr_capability capability)
 	case gr_capability::CAPABILITY_S3TC:
 		return GLAD_GL_EXT_texture_compression_s3tc != 0;
 	case gr_capability::CAPABILITY_LARGE_SHADER:
-		return !Cmdline_no_large_shaders;
+		// The uber-shader writes every G-buffer output at runtime, so it can't be used without a G-buffer
+		return !Cmdline_no_large_shaders && GL_gbuffer_supported;
 	case gr_capability::CAPABILITY_INSTANCED_RENDERING:
 		return GLAD_GL_ARB_vertex_attrib_binding;
 	case gr_capability::CAPABILITY_FAST_SHADOWS:

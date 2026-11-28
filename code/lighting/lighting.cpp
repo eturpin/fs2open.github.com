@@ -146,6 +146,11 @@ static auto DeferredCockpitLightingOption = options::OptionBuilder<bool>("Graphi
 
 bool light_deferred_enabled()
 {
+	// The option only applies if the renderer can actually bind a G-buffer
+	if (!gr_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
+		return false;
+	}
+
 	if (Using_in_game_options) {
 		static bool isToggledOn = DeferredLightingOption->getValue();
 		// This used to get the value of the option object itself,
@@ -161,6 +166,10 @@ bool light_deferred_enabled()
 
 bool light_deferredcockpit_enabled()
 {
+	if (!gr_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
+		return false;
+	}
+
 	if (Using_in_game_options) {
 		static bool isToggledOn = DeferredCockpitLightingOption->getValue();
 		// Note, the above comment within light_deferred_enabled()

@@ -704,9 +704,11 @@ void opengl_shader_init()
 
 	gr_opengl_maybe_create_shader(SDR_TYPE_SHIELD_DECAL, 0);
 
-	// compile deferred lighting shaders
-	gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_LIGHTING, 0);
-	gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_CLEAR, 0);
+	// compile deferred lighting shaders (they write the G-buffer, which not every GPU can bind)
+	if (gr_opengl_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
+		gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_LIGHTING, 0);
+		gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_CLEAR, 0);
+	}
 
 	// compile passthrough shader
 	nprintf(("shaders","Compiling passthrough shader...\n"));
